@@ -1,0 +1,577 @@
+#读入其他变量####
+setwd("E:\\GV和脑梗预后\\GVtoAIS\\data")
+
+filename <- list.files()
+
+data <- read.csv(filename[1],na.strings = "NULL")  #AIS进入监护室3325人
+for(i in 2:length(filename)){
+  data1 <- read.csv(filename[i],na.strings = "NULL")
+  data <- merge(data,data1,by='subject_id',all=T)
+  data <- data[!duplicated(data$subject_id),]  #去除重复的subject_id
+}
+colnames(data)
+data <- data[ ,-80]
+#去除反复入院的#### 
+Repeated <- read.csv('E:\\GV和脑梗预后\\重复住院\\Repeated_admission.csv',na.strings = "NULL")
+Repeated <- unique(Repeated)       #去重
+data <- data[!data$subject_id %in% Repeated$subject_id, ]  #剩余2237患者
+length(intersect(Repeated$subject_id, data$subject_id))
+
+#去除未进入监护室和入住时间小于1天的患者####
+data <- data[!data$Survival_time < 0, ]  #剔除结局变量缺失 #剩余2224患者
+data <- data[-which(data$los_icu<1), ] #删除住ICU时间小于1天的  #剩余1999患者
+
+#数据赋值和格式转化
+#性别和种族
+table(data$gender)
+data$gender<-as.factor(data$gender)
+
+table(data$race)
+data$race<-ifelse(grepl("^WHITE",data$race),"WHITE",
+                  ifelse(grepl("^BLACK",data$race),"BLACK",
+                         ifelse(grepl("^ASIAN",data$race),"ASIAN","OTHER")))
+data$race<-ifelse(grepl("WHITE",data$race),"White","Non_White")
+data$race<-as.factor(data$race)
+table(data$race)
+
+#共病、药物及治疗的处理####
+colnames(data)
+
+
+data[,c(3,5:8,19:21,23:26,55:56,59,61:63,65:66,68,74,76:78)] <- ifelse(is.na(data[,c(3,5:8,19:21,23:26,55:56,59,61:63,65:66,68,74,76:78)]),'No','Yes')
+data[,c(3,5:8,19:21,23:26,55:56,59,61:63,65:66,68,74,76:78)] <- lapply(data[,c(3,5:8,19:21,23:26,55:56,59,61:63,65:66,68,74,76:78)],as.factor)
+
+data[,c(9:17)] <- ifelse(data[,c(9:17)]==0,'No','Yes')
+data[,c(9:17)] <- lapply(data[,c(9:17)],as.factor)
+
+#关键变量缺失####
+data<-data %>% drop_na(ldh)  #剩余818人
+
+#计算缺失占比，删除缺失值大于20%的列
+data <- data[,-which(colSums(is.na(data))/length(data[,1])>0.2)]
+#处理分类不均衡####
+str(data)
+colnames(data)
+
+factor <- data[,c(3,5:9,10:17,19:21,23:26,48:49,52,54:56,58:59,61,67,69:71,75,77)]
+str(factor)
+num <- data[,-c(3,5:9,10:17,19:21,23:26,48:49,52,54:56,58:59,61,67,69:71,75,77)]
+str(num)
+colSums(factor=='Yes')/length(data[,1])  #若存在阳性占比小于1%的变量，则剔除
+
+#data <- data[!data$chronic_kidney_disease=="Yes", ]   #剩余1103患者
+
+#去除renal_disease列
+colnames(data)
+#data <- data[ ,-16]
+# 删除dod
+data <- data[ ,-78]
+
+
+
+
+#缺失值插补####
+#(1)查看数据缺失情况的柱状图
+#install.packages("DataExplorer")
+#install.packages("mice")
+library(DataExplorer)
+plot_missing(data) #查看数据缺失情况
+library(mice)
+#(2)mice()多重插补
+imp <- mice(data[,-c(1)],
+            method='rf',   #采用随机森林插补
+            m=5,           #5次插补
+            #printFlag = T, #不显示历史记录
+            seed=123)
+#(3)查看填补前后的数据差别
+#stripplot(imp) #查看插补效果
+stripplot(imp,alt~.imp)  #查看单个变量插补情况
+densityplot(imp,~alt)
+plot(imp)
+
+
+#(4)观测实际插补值
+data <- complete(imp)
+sum(is.na(data))
+
+table(data$Survival_status)
+table(data$hospital_expire_flag)
+#异常值识别与替换####
+
+
+summary(data)
+#1.异常值识别
+par(mfrow=c(1,2)) #将画布分为一行二列的两块
+dotchart(data$lymphocytes) #绘制单变量散点图
+pc <- boxplot(data$ln_LDH,horizontal = T)  #绘制水平箱型图
+pc <- boxplot(sensitive_data$ln_LDH,horizontal = T)  #绘制水平箱型图
+dotchart(data$glucose) #绘制单变量散点图
+pc <- boxplot(data$glucose,horizontal = T)  #绘制水平箱型图
+
+#去除lymphocytes的离群值####
+data <- data[!data$lymphocytes==max(data$lymphocytes), ]
+
+
+
+#3.盖帽法替换异常值，使99%以上的值=99%的值，1%以下的值=1%的值
+q1 <- quantile(data$creatinine,0.01)  #1%的值
+q99 <- quantile(data$ln_LDH,0.99)
+
+
+
+min(data$admission_age)
+table(data$AKI_stage)
+table(data$hospital_expire_flag)
+
+write.csv(data, file = "origanl_data.csv")
+
+
+#读入原始数据
+
+data <- read.csv("E:/GLR-AKIanddeath/GLRtoAKI/orignal_data_withoutCKD.csv")
+data <- data[,-1]
+str(data)
+colnames(data)
+data[,c(23,25,26:28,30:36,38,39,42,46,48,50,55,57:64,68,70)] <- lapply(data[,c(23,25,26:28,30:36,38,39,42,46,48,50,55,57:64,68,70)],as.factor)
+
+
+#指标计算
+colnames(data)
+
+lattice::densityplot(data$ldh)
+data$ln_LDH <- log(data$ldh)
+lattice::densityplot(data$ln_LDH)
+q <- quantile(data$ldh,c(1/3,2/3))
+data$LDH_grp <- ifelse(data$ldh<q[1],'T1',
+                       ifelse(data$ldh<q[2],'T2','T3'))
+data$LDH_grp <- as.factor(data$LDH_grp)
+
+q <- quantile(data$ldh)
+data$LDH_grp2 <- ifelse(data$ldh<q[2],'Q1',
+                        ifelse(data$ldh<q[3],'Q2',
+                               ifelse(data$ldh<q[4],'Q3','Q4')))
+data$LDH_grp2 <- as.factor(data$LDH_grp2)
+
+data$diabetes <- ifelse(data$diabetes_with_cc=='Yes'|data$diabetes_without_cc=='Yes','Yes','No')
+data$diabetes <- as.factor(data$diabetes)
+
+data <- data[!data$Survival_time < 0, ]
+
+
+table(data$hospital_expire_flag)
+table(data$Survival_status)
+
+#去除重症肝病和caner
+# data <- data[!data$cancer=="Yes", ]
+# data <- data[data$severe_liver_disease=="No", ]
+
+
+
+
+#-------------1.基线信息表------------------
+#连续变量 正态表示为平均值±标准差；非正态表示为中位数四分位距（IQR）
+#分类变量 表示为例数（百分比）
+
+##----正态性检验------
+#KS检验（样本量>5000)
+#ks.test(data$triglyceride,'pnorm')
+#SW检验（样本量≤5000） shapiro.test(data$admission_age)
+colnames(data)
+lapply(data[,c(40)],shapiro.test)
+shapiro.test(data[, 40])
+str(data[,c(1,3,17,21,26:46,50,52,56,59,61:65,67,71,75,79,83)])
+#str(data)
+
+##-------绘制基线信息表-------------
+#install.packages("tableone")
+library(tableone)
+str(data)
+#对比不同LDH水平
+table1 <- CreateTableOne(
+  var=colnames(data[,c(5, 40)]),
+  factorVars = colnames(data[,c(5)]),
+  strata="LDH_grp",
+  data=data,
+  addOverall = T
+)
+table1
+tab <- print(table1,
+             nonnormal = "rdw", #非正态对应的变量
+             noSpaces = T, #是否删除为对齐增加的空格
+             showAllLevels = T   #显示所有水平
+)
+write.csv(tab,'www.csv')
+
+#-----------2.多重共线性------------------
+#通常认为方差膨胀因子vif>5或者vif>10存在严重共线性，需要剔除共线性较高的变量或者进行变量转化
+#剔除后需要对剩下的变量再次进行检验，确保最后的变量中不存在多重共线性
+
+paste0(colnames(data),collapse = "+")
+
+#检查变量之间的多重共线性(除关键变量外所有的协变量)
+fit <- glm(Survival_status~glucose+atrial_fibrillation+
+             cancer+congestive_heart_failure+myocardial_infarct+
+             severe_liver_disease+charlson_comorbidity_index+
+             albumin+anion_gap+ast+
+             bicarbonate+bun+creatinie+potassium+rbc+
+             wbc+gcs+hr+mbp++rr+rrt+
+             spo2+weight+gender+admission_age+sapsii+
+             race+it+evt+platelet+ventilation_status+hypertension+diabetes
+           ,
+           data=data_keep,family = quasipoisson)
+library(car)
+vif <- vif(fit)
+vif
+max(vif)
+
+
+#------------------------------RCS曲线--------------------------------
+#install.packages("ggrcs")
+library(ggrcs)
+library(rms)
+library(ggplot2)
+dd <- datadist(data)
+options(datadist='dd')
+
+#在院死亡
+fit0 <- cph(Surv(los_hospital,hospital_expire_flag)~rcs(ln_LDH,4),data=data
+)                  
+anova(fit0)
+
+HR <- rms::Predict(fit0,ln_LDH,fun=exp,ref.zero = T)
+HR
+
+p <- singlercs(data=data,fit=fit0,x='ln_LDH',
+               ribcol = '#44A043',ribalpha = 0.2,xlab='Ln_LDH',
+               ylab = 'HR(95%CI)',
+               P.Nonlinear = TRUE,px=4,py=3.2,
+               title = 'RCS for in-hospital death')+
+  geom_text(aes(x = 6.5, y = 3, label = "Inflection Point = 5.59"),
+            color = "#E7872B", size = 6, vjust = -1) +
+  geom_vline(xintercept=5.59,size=0.7,color='#E7872B',linetype = "dashed")+theme(
+    axis.title.x = element_text(size = 20),  # 调整 x 轴标签字体大小
+    axis.title.y = element_text(size = 20)   # 调整 y 轴标签字体大小
+  )
+p <- p+geom_hline(aes(yintercept=1),colour='black',linetype=2)
+p
+
+
+#在院死亡矫正版本
+fit0 <- cph(Surv(los_hospital,hospital_expire_flag)~rcs(ln_LDH,4)+glucose+atrial_fibrillation+
+              cancer+congestive_heart_failure+myocardial_infarct+
+              severe_liver_disease+charlson_comorbidity_index+
+              albumin+anion_gap+ast+
+              bicarbonate+bun+creatinie+potassium+rbc+
+              wbc+gcs+hr+mbp++rr+rrt+
+              spo2+weight+gender+admission_age+sapsii+
+              race+it+evt+platelet+ventilation_status+hypertension+diabetes,data=data
+)                  
+anova(fit0)
+
+HR <- rms::Predict(fit0,ln_LDH,fun=exp,ref.zero = T)
+HR
+
+p <- singlercs(data=data,fit=fit0,x='ln_LDH',
+               ribcol = '#44A043',ribalpha = 0.2,xlab='Ln_LDH',
+               ylab = 'HR(95%CI)',
+               P.Nonlinear = TRUE,px=4,py=2,
+               title = 'RCS for in-hospital death')+
+  geom_text(aes(x = 6.5, y = 2, label = "Inflection Point = 5.59"),
+            color = "#E7872B", size = 6, vjust = -1) +
+  geom_vline(xintercept=5.59,size=0.7,color='#E7872B',linetype = "dashed")+theme(
+    axis.title.x = element_text(size = 20),  # 调整 x 轴标签字体大小
+    axis.title.y = element_text(size = 20)   # 调整 y 轴标签字体大小
+  )
+p <- p+geom_hline(aes(yintercept=1),colour='black',linetype=2)
+p
+
+
+
+
+
+
+
+
+#三十天死亡
+#在院死亡
+fit1 <- cph(Surv(Survival_time,Survival_status)~rcs(ln_LDH,4)+glucose+atrial_fibrillation+
+              cancer+congestive_heart_failure+myocardial_infarct+
+              severe_liver_disease+charlson_comorbidity_index+
+              albumin+anion_gap+ast+
+              bicarbonate+bun+creatinie+potassium+rbc+
+              wbc+gcs+hr+mbp++rr+rrt+
+              spo2+weight+gender+admission_age+sapsii+
+              race+it+evt+platelet+ventilation_status+hypertension+diabetes,data=data
+)                  
+anova(fit1)
+
+HR <- rms::Predict(fit1,ln_LDH,fun=exp,ref.zero = T)
+HR
+
+p <- singlercs(data=data,fit=fit1,x='ln_LDH',
+               ribcol = '#0070b9',ribalpha = 0.2,xlab='Ln_LDH',
+               ylab = 'HR(95%CI)',
+               P.Nonlinear = TRUE,px=4.0,py=5.5,
+               title = 'RCS for 30-day mortality')+
+  geom_text(aes(x = 6.5, y = 4, label = "Inflection Point = 5.59"),
+            color = "#E7872B", size = 6, vjust = -1) +
+  geom_vline(xintercept=5.59,size=0.7,color='#E7872B',linetype = "dashed")+theme(
+    axis.title.x = element_text(size = 20),  # 调整 x 轴标签字体大小
+    axis.title.y = element_text(size = 20)   # 调整 y 轴标签字体大小
+  )
+p <- p+geom_hline(aes(yintercept=1),colour='black',linetype=2)
+p
+
+
+#-------------------------------KM曲线----------------------------------
+
+#院内死亡
+
+km_fit0 <- survfit(Surv(los_hospital,hospital_expire_flag) ~ LDH_grp, data = data_keep)
+
+# 绘制 Kaplan-Meier 曲线
+p<-ggsurvplot(km_fit0, data = data_keep, 
+              #fun = 'event',
+              pval = TRUE, pval.coord = c(0,0.6),
+              conf.int = F, 
+              risk.table = T,
+              tables.height = 0.2,
+              tables.theme = theme_cleantable(),
+              #ggtheme = theme_minimal(),
+              xlab = "Time (days)", 
+              xlim = c(0,30),
+              ylim=c(0,1),
+              ylab = "Survival probability",
+              title = "Kaplan-Meier Survival Curve",
+              break.time.by = 10)
+#p$plot <- p$plot + scale_x_continuous(breaks = seq(0, 7, by = 1))  # 0 到 7，每 1 天一个刻度
+p$plot <- p$plot + 
+  theme(
+    plot.title = element_text(hjust = 0.5)  # 标题居中
+  )
+p
+
+
+
+#三十天死亡
+library(ggplot2)
+library(survminer)
+km_fit1 <- survfit(Surv(Survival_time,Survival_status) ~ LDH_grp, data = data_keep)
+
+# 绘制 Kaplan-Meier 曲线
+p<-ggsurvplot(km_fit1, data = data_keep, 
+              #fun = 'event',
+              pval = TRUE, pval.coord = c(0,0.6),
+              conf.int = F, 
+              risk.table = T,
+              tables.height = 0.2,
+              tables.theme = theme_cleantable(),
+              #ggtheme = theme_minimal(),
+              xlab = "Time (days)", 
+              xlim = c(0,30),
+              ylim=c(0.4,1),
+              ylab = "Survival probability",
+              title = "Kaplan-Meier Survival Curve")
+#p$plot <- p$plot + scale_x_continuous(breaks = seq(0, 30, by = 5))  # 0 到 7，每 1 天一个刻度
+p$plot <- p$plot + 
+  theme(
+    plot.title = element_text(hjust = 0.5)  # 标题居中
+  )
+p
+
+
+
+
+
+#----------------3.LDH与结局的关系-----------------
+#install.packages("gtsummary")
+library(gtsummary)
+library(survival)
+##-----------LDH与hospital_expire_flag---------------
+##crude模型
+#连续的LDH
+fit1 <- coxph(Surv(los_hospital,hospital_expire_flag)~ln_LDH,data=data)
+summary(fit1)
+tbl_regression(fit1,exponentiate = T,
+               estimate_fun = purrr::partial(style_ratio,digits=3),
+               pvalue_fun = function(x) style_pvalue(x,digits=3))
+#分组的LDH
+fit1 <- coxph(Surv(los_hospital,hospital_expire_flag)~LDH_grp,data=data)
+tbl_regression(fit1,exponentiate = T,
+               estimate_fun = purrr::partial(style_ratio,digits=3),
+               pvalue_fun = function(x) style_pvalue(x,digits=3))
+# 使用 cox.zph() 检查比例风险假设
+ph_test <- cox.zph(fit1)
+
+# 显示检验结果
+print(ph_test)
+#p for trend
+fit1 <- coxph(Surv(los_hospital,hospital_expire_flag)~as.numeric(LDH_grp),data=data)
+tbl_regression(fit1,exponentiate = T,
+               estimate_fun = purrr::partial(style_ratio,digits=3),
+               pvalue_fun = function(x) style_pvalue(x,digits=3))
+
+#model1 调整人口学特征
+fit1 <- coxph(Surv(los_hospital,hospital_expire_flag)~ln_LDH+gender+admission_age+race,data=data)
+tbl_regression(fit1,exponentiate = T,
+               estimate_fun = purrr::partial(style_ratio,digits=3),
+               pvalue_fun = function(x) style_pvalue(x,digits=3))
+#分组
+fit1 <- coxph(Surv(los_hospital,hospital_expire_flag)~LDH_grp+admission_age+gender+race,data=data)
+tbl_regression(fit1,exponentiate = T,
+               estimate_fun = purrr::partial(style_ratio,digits=3),
+               pvalue_fun = function(x) style_pvalue(x,digits=3))
+
+# 使用 cox.zph() 检查比例风险假设
+ph_test <- cox.zph(fit1)
+
+# 显示检验结果
+print(ph_test)
+#p for trend
+fit1 <- coxph(Surv(los_hospital,hospital_expire_flag)~as.numeric(LDH_grp)+admission_age+gender+race,data=data)
+tbl_regression(fit1,exponentiate = T,
+               estimate_fun = purrr::partial(style_ratio,digits=3),
+               pvalue_fun = function(x) style_pvalue(x,digits=3))
+
+#全部矫正
+#连续
+fit1<-coxph(Surv(los_hospital,hospital_expire_flag)~ln_LDH+glucose+atrial_fibrillation+
+              cancer+congestive_heart_failure+myocardial_infarct+
+              severe_liver_disease+charlson_comorbidity_index+
+              albumin+anion_gap+ast+
+              bicarbonate+bun+creatinie+potassium+rbc+
+              wbc+gcs+hr+mbp++rr+rrt+
+              spo2+weight+gender+admission_age+sapsii+
+              race+it+evt+platelet+ventilation_status+hypertension+diabetes
+            ,
+            data=data)                
+tbl_regression(fit1,exponentiate = T,
+               estimate_fun = purrr::partial(style_ratio,digits=3),
+               pvalue_fun = function(x) style_pvalue(x,digits=3))
+#分组
+paste0(colnames(data),collapse = '+')
+fit1<-coxph(Surv(los_hospital,hospital_expire_flag)~LDH_grp+glucose+atrial_fibrillation+
+              cancer+congestive_heart_failure+myocardial_infarct+
+              severe_liver_disease+charlson_comorbidity_index+
+              albumin+anion_gap+ast+
+              bicarbonate+bun+creatinie+potassium+rbc+
+              wbc+gcs+hr+mbp++rr+rrt+
+              spo2+weight+gender+admission_age+sapsii+
+              race+it+evt+platelet+ventilation_status+hypertension+diabetes
+            ,
+            data=data)                
+tbl_regression(fit1,exponentiate = T,
+               estimate_fun = purrr::partial(style_ratio,digits=3),
+               pvalue_fun = function(x) style_pvalue(x,digits=3))
+# 使用 cox.zph() 检查比例风险假设
+ph_test <- cox.zph(fit1)
+
+# 显示检验结果
+print(ph_test)
+
+##-----------LDH与30天死亡---------------
+##crude模型
+#连续的LDH
+fit1 <- coxph(Surv(Survival_time,Survival_status)~ln_LDH,data=data)
+summary(fit1)
+tbl_regression(fit1,exponentiate = T,
+               estimate_fun = purrr::partial(style_ratio,digits=3),
+               pvalue_fun = function(x) style_pvalue(x,digits=3))
+#分组的LDH
+fit1 <- coxph(Surv(Survival_time,Survival_status)~LDH_grp,data=data)
+tbl_regression(fit1,exponentiate = T,
+               estimate_fun = purrr::partial(style_ratio,digits=3),
+               pvalue_fun = function(x) style_pvalue(x,digits=3))
+
+# 使用 cox.zph() 检查比例风险假设
+ph_test <- cox.zph(fit1)
+
+# 显示检验结果
+print(ph_test)
+#p for trend
+fit1 <- coxph(Surv(Survival_time,Survival_status)~as.numeric(LDH_grp),data=data)
+tbl_regression(fit1,exponentiate = T,
+               estimate_fun = purrr::partial(style_ratio,digits=3),
+               pvalue_fun = function(x) style_pvalue(x,digits=3))
+
+#model1 调整人口学特征
+fit1 <- coxph(Surv(Survival_time,Survival_status)~ln_LDH+gender+admission_age+race,data=data)
+tbl_regression(fit1,exponentiate = T,
+               estimate_fun = purrr::partial(style_ratio,digits=3),
+               pvalue_fun = function(x) style_pvalue(x,digits=3))
+#分组
+fit1 <- coxph(Surv(Survival_time,Survival_status)~LDH_grp+admission_age+gender+race,data=data)
+tbl_regression(fit1,exponentiate = T,
+               estimate_fun = purrr::partial(style_ratio,digits=3),
+               pvalue_fun = function(x) style_pvalue(x,digits=3))
+# 使用 cox.zph() 检查比例风险假设
+ph_test <- cox.zph(fit1)
+
+# 显示检验结果
+print(ph_test)
+#p for trend
+fit1 <- coxph(Surv(Survival_time,Survival_status)~as.numeric(LDH_grp)+admission_age+gender+race,data=data)
+tbl_regression(fit1,exponentiate = T,
+               estimate_fun = purrr::partial(style_ratio,digits=3),
+               pvalue_fun = function(x) style_pvalue(x,digits=3))
+
+str(data)
+data$los_icu <- as.numeric(data$los_icu)
+data$los_hospital <- as.numeric(data$los_hospital)
+
+#调整全部变量####
+#连续
+fit1<-coxph(Surv(Survival_time, Survival_status)~ ln_LDH+glucose+atrial_fibrillation+
+              cancer+congestive_heart_failure+myocardial_infarct+
+              severe_liver_disease+charlson_comorbidity_index+
+              albumin+anion_gap+ast+
+              bicarbonate+bun+creatinie+potassium+rbc+
+              wbc+gcs+hr+mbp++rr+rrt+
+              spo2+weight+gender+admission_age+sapsii+
+              race+it+evt+platelet+ventilation_status+hypertension+diabetes
+            ,
+            data=data)               
+tbl_regression(fit1,exponentiate = T,
+               estimate_fun = purrr::partial(style_ratio,digits=3),
+               pvalue_fun = function(x) style_pvalue(x,digits=3))
+
+#分组
+fit1<-coxph(Surv(Survival_time, Survival_status)~ LDH_grp+glucose+atrial_fibrillation+
+              cancer+congestive_heart_failure+myocardial_infarct+
+              severe_liver_disease+charlson_comorbidity_index+
+              albumin+anion_gap+ast+
+              bicarbonate+bun+creatinie+potassium+rbc+
+              wbc+gcs+hr+mbp++rr+rrt+
+              spo2+weight+gender+admission_age+sapsii+
+              race+it+evt+platelet+ventilation_status+hypertension+diabetes
+            ,
+            data=data)               
+tbl_regression(fit1,exponentiate = T,
+               estimate_fun = purrr::partial(style_ratio,digits=3),
+               pvalue_fun = function(x) style_pvalue(x,digits=3))
+
+
+
+# 使用 cox.zph() 检查比例风险假设
+ph_test <- cox.zph(fit1)
+
+# 显示检验结果
+print(ph_test)
+
+
+#p for trend
+fit1 <- coxph(Surv(Survival_time,Survival_status)~as.numeric(LDH_grp)+glucose+atrial_fibrillation+
+                cancer+congestive_heart_failure+myocardial_infarct+
+                severe_liver_disease+charlson_comorbidity_index+
+                albumin+anion_gap+ast+
+                bicarbonate+bun+creatinie+potassium+rbc+
+                wbc+gcs+hr+mbp++rr+rrt+
+                spo2+weight+gender+admission_age+sapsii+
+                race+it+evt+platelet+ventilation_status+hypertension+diabetes,
+              data=data)
+tbl_regression(fit1,exponentiate = T,
+               estimate_fun = purrr::partial(style_ratio,digits=3),
+               pvalue_fun = function(x) style_pvalue(x,digits=3))
+
+
+
